@@ -65,6 +65,43 @@ jellyfin_gpu_packages_debian: >-
   {{ ['intel-media-va-driver-non-free', 'vainfo']
   + (['intel-opencl-icd'] if jellyfin_tonemapping == 'opencl' else []) }}
 
+# Network binding (opt-in).
+# Empty means the role does not touch Jellyfin's network configuration: the
+# server keeps listening wherever the application put it (all interfaces by
+# default), exactly as before the option existed. Set a list of IP addresses
+# to manage the LocalNetworkAddresses element of network.xml, so Jellyfin
+# listens only on those addresses from its next start. ['127.0.0.1'] is the
+# HTTPS-only posture for a host where a co-located reverse proxy owns the
+# public entry point and the loopback listener is the proxy's backend.
+#
+# Why network.xml is the mechanism (verified against the shipped 12.4 build):
+# - LocalNetworkAddresses is the only persisted bind knob. The property's own
+#   doc comment reads "Gets or sets the interface addresses which Jellyfin
+#   will bind to. If empty, all interfaces will be used"
+#   (MediaBrowser.Common/Net/NetworkConfiguration.cs, tag v12.4), and
+#   NetworkManager.FilterBindSettings reduces the bound interfaces to exactly
+#   these addresses while WebHostBuilderExtensions.SetupJellyfinWebServer
+#   calls Kestrel's options.Listen once per remaining address and nothing else
+#   (src/Jellyfin.Networking/Manager/NetworkManager.cs and
+#   Jellyfin.Server/Extensions/WebHostBuilderExtensions.cs, tag v12.4).
+# - There is no ServiceCLI alternative on 12.4: `jellyfin --help` lists only
+#   datadir/cachedir/configdir/webdir/logdir/ffmpeg/service/package-name/
+#   published-server-url/nonetchange/restore-archive/mode (measured on the
+#   12.4.0.0 deb), so neither a unit override nor JELLYFIN_ADDITIONAL_OPTS in
+#   the package's /etc/default/jellyfin has a bind flag to pass. Managing
+#   that conffile or replacing the unit's ExecStart would mean owning the
+#   whole package launch line for a setting network.xml already models.
+# - Loopback is a first-class value: FilterBindSettings synthesises a `lo'
+#   interface entry when the requested set contains 127.0.0.1 (or ::1), so a
+#   loopback bind cannot leave the server with an empty listener set.
+#
+# Entries are IP literals, not interface names. The upstream parser also
+# accepts interface names, but an entry that matches no interface drops the
+# interfaces it should have kept, and GetAllBindInterfaces then falls back to
+# binding every interface (v12.4) - the opposite of what a bind list is for.
+# The assert in tasks/main.yml keeps that fail-open path unreachable.
+jellyfin_bind_addresses: []
+
 # Debian/Ubuntu: official Jellyfin APT repository (https://repo.jellyfin.org)
 # jellyfin_apt_repo_os is derived from the distribution; override to point at the
 # 'debian' or 'ubuntu' repo from a derivative distribution.

@@ -33,6 +33,7 @@ Role Variables
 | `jellyfin_service_name` | `jellyfin` | Service name |
 | `jellyfin_service_state` | `started` | Desired service state |
 | `jellyfin_service_enabled` | `true` | Enable service at boot |
+| `jellyfin_bind_addresses` | `[]` | IP addresses the server listens on; empty means the role does not touch the network configuration |
 | `jellyfin_apt_repo_os` | derived | APT repo component: `debian` or `ubuntu` |
 | `jellyfin_apt_release` | distro codename | APT repo suite (codename of the upstream release) |
 | `jellyfin_apt_uri` | `https://repo.jellyfin.org/<os>` | Jellyfin APT repository URI |
@@ -132,6 +133,72 @@ Things worth knowing before you pick values:
 - **Turning the opt-in off again leaves the file in place.** The role never
   deletes `encoding.xml`, so remove the variable only when you are content for
   the dashboard to own those settings again.
+
+Bind addresses
+--------------
+
+By default the role does not touch Jellyfin's network configuration and the
+server listens on every interface, as before this option existed. Set
+`jellyfin_bind_addresses` to a list of IP addresses and the role manages the
+`LocalNetworkAddresses` element of `network.xml`, so from the next start
+Jellyfin listens only there; `['127.0.0.1']` is the common case, where a
+co-located reverse proxy owns the public entry point and loopback is its
+backend. The opt-in restarts Jellyfin when the rendered list changes, because
+the server opens its listeners at startup and keeps them for the life of the
+process.
+
+```yaml
+- name: Install Jellyfin behind a same-host reverse proxy (HTTPS-only)
+  hosts: media_servers
+  become: true
+  vars:
+    jellyfin_bind_addresses:
+      - 127.0.0.1
+  roles:
+    - role: carlosroman.jellyfin
+```
+
+Things worth knowing before you set it:
+
+- **`network.xml` is the mechanism because 12.4 has nothing else.** The
+  ServiceCLI carries no bind flag (`jellyfin --help` on the 12.4.0.0 deb
+  lists only the directory, ffmpeg, service, package-name,
+  published-server-url, nonetchange and restore options), so a unit override
+  or `JELLYFIN_ADDITIONAL_OPTS` would have nothing to pass; and managing the
+  package's `/etc/default/jellyfin` conffile wholesale would mean owning its
+  unrelated launch variables for a setting `LocalNetworkAddresses` already
+  models. Upstream's own words on the property: "Gets or sets the interface
+  addresses which Jellyfin will bind to. If empty, all interfaces will be
+  used" (`NetworkConfiguration.cs`, tag v12.4), and the per-address Kestrel
+  binding honours it (`NetworkManager.FilterBindSettings` plus
+  `WebHostBuilderExtensions.SetupJellyfinWebServer`, tag v12.4).
+- **Entries must be IP literals.** Upstream's parser also accepts interface
+  names, but an entry that matches no interface drops the interfaces it would
+  have kept, and the server then falls back to binding every interface — the
+  opposite of the point. The role rejects anything that is not an IPv4 or
+  IPv6 literal so that fail-open path cannot be reached by a typo.
+- **Loopback binds are safe by construction.** `FilterBindSettings`
+  synthesises the `lo` entry when `127.0.0.1` (or `::1`) is requested, so the
+  server always keeps the in-host listener its own health endpoints need —
+  this is what lets a proxy on the same host depend on the backend while the
+  LAN address goes dark.
+- **The rewrite caveat is the same as for `encoding.xml`.** The role writes
+  only the managed element and Jellyfin re-saves the complete option document,
+  so the expanded file holding these addresses is the steady state; but a
+  rewrite drops elements outside the managed set, and the first-launch
+  wizard's network settings live in this file. If a non-default network value
+  outside `LocalNetworkAddresses` matters to you, add that element to the role
+  or accept Jellyfin's default after the next rewrite — a dashboard-only
+  value is not durable.
+- **Turning the opt-in off again leaves the file in place**, exactly like the
+  hardware option: the role never deletes `network.xml`, and removing the
+  variable hands the dashboard the settings back without reopening the
+  listeners (Jellyfin re-reads the retained `LocalNetworkAddresses` at its
+  next start until a rewrite clears it).
+- **A bind list with no proxy in front is how people lock themselves out.**
+  `['127.0.0.1']` on a host with nothing on the public ports means the only
+  way in is a shell on the box. Ship the proxy (or keep the opt-in unset) and
+  gate the cutover in your playbook if clients are live.
 
 Dependencies
 ------------

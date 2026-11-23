@@ -17,6 +17,8 @@ All driven by `make`:
 | `make test/ubuntu-2404` | Test against a specific distro |
 | `make test/hardware` | Test the hardware acceleration opt-in (`converge-hardware.yml`) |
 | `make test/hardware/ubuntu-2604` | That opt-in scenario against Ubuntu 26.04 |
+| `make test/bind` | Test the bind addresses opt-in (`converge-bind.yml`) |
+| `make test/bind/ubuntu-2604` | That opt-in scenario against Ubuntu 26.04 |
 | `make test/all` | Test against all 7 supported distros sequentially |
 
 Available distro targets: `ubuntu-2604`, `ubuntu-2404`, `ubuntu-2204`, `debian-13`, `debian-12`, `fedora-44`, `rocky-10`.
@@ -45,6 +47,12 @@ Override distro without a make target: `MOLECULE_DISTRO=debian12 molecule test`.
   the Debian family, and that Jellyfin still runs although the container has no
   `/dev/dri`. Selected through `MOLECULE_PLAYBOOK`, so `molecule.yml` and the CI
   matrix are unchanged.
+- **Bind addresses opt-in playbook**: `molecule/default/converge-bind.yml` — the
+  same role with `jellyfin_bind_addresses: ['127.0.0.1']`; asserts the rendered
+  `network.xml` and its ownership, that Jellyfin serves on the loopback listener,
+  and that the container's routable address no longer accepts connections on
+  8096 (the localhost-bind posture from inside the box). Selected through
+  `MOLECULE_PLAYBOOK` as well.
 - Requires Docker running locally. The devcontainer includes docker-in-docker.
 
 ## CI workflow (`.github/workflows/ci.yml`)
@@ -57,6 +65,11 @@ The hardware opt-in runs as its own **Test (hardware acceleration)** job on
 `ubuntu2604`, not across the matrix: its driver packages come from `non-free`
 (Debian) and `universe` (Ubuntu), which the plain Debian container images do not
 enable. Run it locally with `make test/hardware` on an Ubuntu distro.
+
+The bind addresses opt-in runs as its own **Test (bind addresses)** job on
+`ubuntu2604` as well: the mechanism is the `network.xml` element, identical
+across packaging families, so one distro catches rendering and listener
+regressions. Run it locally with `make test/bind`.
 
 ## Dependencies
 

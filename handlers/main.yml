@@ -3,7 +3,10 @@
 # GPU-related configuration and driver changes only reach a running Jellyfin
 # once it restarts: the server probes its encoders at startup and a long-lived
 # process keeps the chain it probed then, so it can go on software-encoding
-# quietly after encoding.xml or a driver package changes.
+# quietly after encoding.xml or a driver package changes. The same startup-only
+# reading applies to the bind list in network.xml: Jellyfin keeps the sockets
+# it opened, so a change from "all interfaces" to a configured set - or back -
+# reaches the listener set only through this restart.
 - name: Restart Jellyfin
   ansible.builtin.service:
     name: "{{ jellyfin_service_name }}"

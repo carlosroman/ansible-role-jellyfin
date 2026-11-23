@@ -1,0 +1,100 @@
+#SPDX-License-Identifier: MIT-0
+---
+# Converge playbook variant that exercises the bind addresses opt-in.
+# Run with: make test/bind
+#
+# The container ships no reverse proxy, so this scenario cannot prove an
+# end-to-end HTTPS posture - that belongs to the consumer (the homelab
+# playbook gates its own cutover). What it does prove is the mechanism the
+# opt-in renders: the managed element lands in network.xml, the server comes
+# up with ONLY the loopback listener, and the address eth0 owns stops
+# accepting connections. Those two listeners are the localhost-bind posture
+# seen from inside the box: in-host health checks keep working while the
+# routable address goes dark.
+#
+# The checks read the values inside network.xml rather than the file as
+# written by the template, exactly like the hardware scenario reads
+# encoding.xml: Jellyfin re-saves the complete option document, so the
+# expanded file holding these values is the steady state.
+- name: Converge (bind addresses)
+  hosts: all
+
+  pre_tasks:
+    - name: Update apt cache.
+      apt: update_cache=true cache_valid_time=600
+      changed_when: false
+      when: ansible_facts['os_family'] == 'Debian'
+
+  roles:
+    - role: carlosroman.jellyfin
+      vars:
+        jellyfin_bind_addresses:
+          - 127.0.0.1
+
+  post_tasks:
+    # The bind list reaches the listener set only through the restart the
+    # template task notified, and handlers flush at the END of the play -
+    # after post_tasks - so the flush is pulled forward here (the homelab
+    # play does the same before its gates). Everything below examines the
+    # restarted server, not the process that was started before the file
+    # existed.
+    - name: Apply the pending restart before verifying listeners
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify network.xml was written
+      ansible.builtin.stat:
+        path: /etc/jellyfin/network.xml
+      register: bind_network_stat
+      failed_when: not bind_network_stat.stat.exists
+
+    - name: Verify network.xml has the expected ownership and mode
+      ansible.builtin.assert:
+        that:
+          - bind_network_stat.stat.pw_name == 'jellyfin'
+          - bind_network_stat.stat.gr_name == 'jellyfin'
+          - bind_network_stat.stat.mode == '0644'
+        fail_msg: "network.xml has unexpected ownership or mode: {{ bind_network_stat.stat }}"
+
+    - name: Read network.xml
+      ansible.builtin.slurp:
+        src: /etc/jellyfin/network.xml
+      register: bind_network_file
+
+    - name: Verify network.xml holds the configured bind addresses
+      ansible.builtin.assert:
+        that:
+          - '"<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>" in network'
+        fail_msg: "the managed LocalNetworkAddresses element is missing from network.xml"
+      vars:
+        # Layout is irrelevant to the assertion: Jellyfin re-indents the file
+        # when it re-saves the expanded document (comments dropped).
+        network: >-
+          {{ (bind_network_file.content | b64decode)
+          | regex_replace('<!--[\s\S]*?-->', '')
+          | regex_replace('<([A-Za-z0-9]+)\s*/>', '<\1></\1>')
+          | regex_replace('\s+', '') }}
+
+    # The restart handler has run by now, but the server needs a moment to
+    # open its listeners again; wait for the one that must exist rather than
+    # asserting a timing.
+    - name: Wait for Jellyfin to serve on the loopback bind
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 8096
+        state: started
+        timeout: 120
+
+    # The posture check: with the loopback listener already proven up, no
+    # listener on the routable address means "bound to loopback", not "still
+    # starting". state=drained succeeds only while nothing accepts there.
+    - name: Verify Jellyfin no longer listens on the routable address
+      ansible.builtin.wait_for:
+        host: "{{ ansible_facts['default_ipv4']['address'] }}"
+        port: 8096
+        state: drained
+
+    - name: Verify Jellyfin is still running with the loopback bind
+      ansible.builtin.service_facts:
+      until: ansible_facts.services['jellyfin.service'].state in ['active', 'running']
+      retries: 12
+      delay: 5

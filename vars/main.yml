@@ -54,3 +54,16 @@ jellyfin_encoding_managed_elements:
   - >-
     <HardwareDecodingCodecs>{% for codec in jellyfin_hardware_decoding_codecs
     %}<string>{{ codec | e }}</string>{% endfor %}</HardwareDecodingCodecs>
+
+# The network.xml element this role owns, written the way Jellyfin's .NET
+# XmlSerializer writes a string array (one <string> item per entry, the same
+# shape the server itself serialises for VirtualInterfaceNames) and
+# XML-escaped exactly like the template, for the same reason as the encoding
+# elements above: this is what the file on disk is compared against to decide
+# whether network.xml needs rewriting, because Jellyfin re-saves the complete
+# NetworkConfiguration document too. Keep it in sync with
+# templates/network.xml.j2.
+jellyfin_network_managed_elements:
+  - >-
+    <LocalNetworkAddresses>{% for address in jellyfin_bind_addresses
+    %}<string>{{ address | e }}</string>{% endfor %}</LocalNetworkAddresses>

@@ -58,3 +58,31 @@
           unset: {{ encoding | default('', true) }}
       vars:
         encoding: "{{ (jellyfin_encoding_contents.content | default('', true) | b64decode) | trim }}"
+
+    # Likewise no bind addresses opt-in is set, so the role must leave the
+    # network configuration exactly as Jellyfin and the wizard write it. The
+    # file may be absent (the server writes it lazily); what must never be
+    # present is the role's management comment or a filled-in bind list.
+    - name: Inspect the Jellyfin network configuration
+      ansible.builtin.stat:
+        path: /etc/jellyfin/network.xml
+      register: jellyfin_network_stat
+
+    - name: Read the Jellyfin network configuration
+      ansible.builtin.slurp:
+        src: /etc/jellyfin/network.xml
+      register: jellyfin_network_contents
+      when: jellyfin_network_stat.stat.exists
+
+    - name: Verify the role left the network configuration to Jellyfin
+      ansible.builtin.assert:
+        that:
+          - "'Managed by Ansible' not in network"
+          # An unbound server serialises the element empty; items in it could
+          # only have come from the role's template.
+          - "'<LocalNetworkAddresses><string>' not in (network | regex_replace('\\s+', ''))"
+        fail_msg: >-
+          The role wrote network.xml although jellyfin_bind_addresses is unset:
+          {{ network | default('', true) }}
+      vars:
+        network: "{{ (jellyfin_network_contents.content | default('', true) | b64decode) | trim }}"

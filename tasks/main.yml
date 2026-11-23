@@ -112,6 +112,79 @@
     - jellyfin_encoding_stale_elements | default([]) | length > 0
   notify: Restart Jellyfin
 
+# --- Bind addresses (opt-in) --------------------------------------------------
+# While jellyfin_bind_addresses is empty none of the tasks below touch
+# network.xml: the server keeps its application-written listener set. The
+# reasoning for choosing this knob over a CLI flag or unit environment lives
+# in defaults/main.yml, with the v12.4 source citations.
+
+- name: Assert the bind addresses are IP literals Jellyfin can resolve
+  ansible.builtin.assert:
+    that:
+      - item is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$') or ':' in item
+    fail_msg: >-
+      Every entry of jellyfin_bind_addresses must be an IPv4 or IPv6 literal
+      (got '{{ item }}'). The upstream parser also accepts interface names,
+      but entries that match no interface drop the interfaces they would have
+      kept, and GetAllBindInterfaces then falls back to binding every
+      interface (v12.4) - a bind list that silently unbinds everything is the
+      opposite of the point.
+    quiet: true
+  loop: "{{ jellyfin_bind_addresses }}"
+  when: jellyfin_bind_addresses | length > 0
+
+# The same staleness comparison as encoding.xml: network.xml is written by
+# the server and by the first-launch wizard's network page, and Jellyfin's
+# re-save carries the full option document, so the role owns the one element
+# below and rewrites the file only when it no longer holds the configured
+# list. Settings outside that set are never edited by the role, but they do
+# not survive a rewrite either - see the README before relying on a
+# dashboard-only network value.
+- name: Inspect the Jellyfin network configuration
+  ansible.builtin.stat:
+    path: "{{ jellyfin_config_dir }}/network.xml"
+  register: jellyfin_network_file
+  when: jellyfin_bind_addresses | length > 0
+
+- name: Read the Jellyfin network configuration
+  ansible.builtin.slurp:
+    src: "{{ jellyfin_config_dir }}/network.xml"
+  register: jellyfin_network_contents
+  when:
+    - jellyfin_bind_addresses | length > 0
+    - jellyfin_network_file.stat.exists
+
+- name: List the network elements that no longer hold the configured value
+  ansible.builtin.set_fact:
+    jellyfin_network_stale_elements: >-
+      {{ jellyfin_network_managed_elements | reject('in', jellyfin_network_present) | list }}
+  vars:
+    # Normalised exactly like the encoding comparison: comments dropped, an
+    # empty element expanded, all whitespace removed.
+    jellyfin_network_present: >-
+      {{ (jellyfin_network_contents.content | default('', true) | b64decode)
+      | regex_replace('<!--[\s\S]*?-->', '')
+      | regex_replace('<([A-Za-z0-9]+)\s*/>', '<\1></\1>')
+      | regex_replace('\s+', '') }}
+  when: jellyfin_bind_addresses | length > 0
+
+# Written before the service is started or restarted, because Jellyfin reads
+# the bind list only when it boots: a running server keeps the sockets it
+# opened, so a change here reaches the listener set exclusively through the
+# restart this task notifies (the same mechanism a cutover from "all
+# interfaces" to loopback depends on).
+- name: Configure the Jellyfin bind addresses
+  ansible.builtin.template:
+    src: network.xml.j2
+    dest: "{{ jellyfin_config_dir }}/network.xml"
+    owner: jellyfin
+    group: jellyfin
+    mode: "0644"
+  when:
+    - jellyfin_bind_addresses | length > 0
+    - jellyfin_network_stale_elements | default([]) | length > 0
+  notify: Restart Jellyfin
+
 - name: Ensure Jellyfin is running and enabled
   ansible.builtin.service:
     name: "{{ jellyfin_service_name }}"

@@ -74,3 +74,25 @@ jobs:
         env:
           PY_COLORS: '1'
           ANSIBLE_FORCE_COLOR: '1'
+
+  # The bind addresses opt-in is a separate playbook (converge-bind.yml). The
+  # mechanism is the network.xml element, identical across families, so one
+  # distro catches regressions in the rendering and in the loopback-only
+  # listener posture.
+  test-bind:
+    name: Test (bind addresses)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: make setup
+      - name: Run bind addresses tests
+        run: make test/bind/ubuntu-2604
+        env:
+          PY_COLORS: '1'
+          ANSIBLE_FORCE_COLOR: '1'

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Managed by Ansible (carlosroman.jellyfin) - dashboard edits to these
+     settings are reverted on the next converge.
+
+     Only the bind-address element is written. Jellyfin reads this file with
+     .NET's XmlSerializer, which supplies its own default for every element
+     that is absent, so the managed set is deliberately small: an option
+     added upstream does not have to be known here for the file to remain
+     valid. Interpolated values are XML-escaped.
+
+     LocalNetworkAddresses is the only persisted bind knob the shipped 12.4
+     build offers: "Gets or sets the interface addresses which Jellyfin will
+     bind to. If empty, all interfaces will be used"
+     (MediaBrowser.Common/Net/NetworkConfiguration.cs, tag v12.4). The value
+     is honoured per listener - NetworkManager.FilterBindSettings reduces the
+     interface set to exactly these addresses, synthesising the loopback
+     device when 127.0.0.1 or ::1 is requested, and
+     WebHostBuilderExtensions.SetupJellyfinWebServer opens a Kestrel listener
+     for each address that remains and nothing else (tag v12.4). The server
+     reads the list only at startup, so the role's restart handler is what
+     applies a change.
+
+     Jellyfin re-saves the complete option document a few seconds after it
+     starts (measured for encoding.xml on 12.4, same serializer), so the
+     expanded file with these values in it is the steady state; the role
+     converges the value of the element below, not the layout of the file.
+     That also means a rewrite here drops the elements outside this list -
+     including whatever the first-launch wizard's network page wrote - and
+     Jellyfin refills them with its defaults; see the README before relying
+     on a dashboard network value that is not managed here.
+
+     Keep this list in sync with jellyfin_network_managed_elements in
+     vars/main.yml, which is what decides whether this file is rewritten. -->
+<NetworkConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+{% if jellyfin_bind_addresses %}
+  <LocalNetworkAddresses>
+{% for address in jellyfin_bind_addresses %}
+    <string>{{ address | e }}</string>
+{% endfor %}
+  </LocalNetworkAddresses>
+{% else %}
+  <LocalNetworkAddresses />
+{% endif %}
+</NetworkConfiguration>

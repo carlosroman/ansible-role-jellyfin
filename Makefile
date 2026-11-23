@@ -47,6 +47,15 @@ test/hardware :
 test/hardware/ubuntu-2604 :
 	@(MOLECULE_DISTRO=ubuntu2604 MOLECULE_PLAYBOOK=converge-hardware.yml ${MOLECULE_TEST})
 
+# Bind addresses opt-in variant (molecule/default/converge-bind.yml).
+.PHONY : test/bind
+test/bind :
+	@(MOLECULE_PLAYBOOK=converge-bind.yml ${MOLECULE_TEST})
+
+.PHONY : test/bind/ubuntu-2604
+test/bind/ubuntu-2604 :
+	@(MOLECULE_DISTRO=ubuntu2604 MOLECULE_PLAYBOOK=converge-bind.yml ${MOLECULE_TEST})
+
 .PHONY : test/all
 test/all : test/ubuntu-2604
 test/all : test/ubuntu-2404
