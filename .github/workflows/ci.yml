@@ -36,7 +36,7 @@ jobs:
           - ubuntu2204
           - debian13
           - debian12
-          - fedora44
+          - fedora45
           - rockylinux10
     steps:
       - name: Checkout code
@@ -53,6 +53,7 @@ jobs:
           PY_COLORS: '1'
           ANSIBLE_FORCE_COLOR: '1'
           MOLECULE_DISTRO: ${{ matrix.distro }}
+          MOLECULE_PYTHON_INTERPRETER: ${{ matrix.distro == 'fedora45' && '/usr/bin/python3.14' || 'auto' }}
 
   # The hardware acceleration opt-in is a separate playbook (converge-hardware.yml)
   # and only meaningful on Ubuntu: its driver packages live in universe. One
