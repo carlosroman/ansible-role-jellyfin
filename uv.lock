@@ -92,7 +92,7 @@ test = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ansible-core", specifier = ">=2.21" }]
+requires-dist = [{ name = "ansible-core", specifier = ">=2.21,<2.22" }]
 
 [package.metadata.requires-dev]
 dev = [
