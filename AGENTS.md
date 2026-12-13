@@ -25,35 +25,13 @@ Available distro targets: `ubuntu-2604`, `ubuntu-2404`, `ubuntu-2204`, `debian-1
 
 Override distro without a make target: `MOLECULE_DISTRO=debian12 molecule test`.
 
-> Note: Debian 11, EL9 and Amazon Linux are not supported — Jellyfin publishes no
-> official RPMs (since 10.9), RPM Fusion only builds for Fedora and EL10+, and
-> Debian 11 is EOL with its archives removed from deb.debian.org.
-
-> Note: a role installed under `~/.ansible/roles/carlosroman.jellyfin` (for
-> example by `ansible-galaxy role install`) shadows the working tree, because the
-> playbooks reference the role by its Galaxy name. Remove that copy, or export
-> `ANSIBLE_ROLES_PATH` pointing at a directory containing a
-> `carlosroman.jellyfin` symlink to this repository, so local runs converge the
-> code you are editing.
-
 ## Molecule setup
 
 - **Driver**: Docker (uses `geerlingguy/docker-${MOLECULE_DISTRO}-ansible:latest` images)
 - **Config**: `molecule/default/molecule.yml`
 - **Converge playbook**: `molecule/default/converge.yml` — references the role by its Galaxy name
-- **Hardware opt-in playbook**: `molecule/default/converge-hardware.yml` — the same
-  role with the acceleration opt-in enabled (VA-API, HEVC, OpenCL tone mapping);
-  asserts the rendered `encoding.xml` and its ownership, the driver packages on
-  the Debian family, and that Jellyfin still runs although the container has no
-  `/dev/dri`. Selected through `MOLECULE_PLAYBOOK`, so `molecule.yml` and the CI
-  matrix are unchanged.
-- **Bind addresses opt-in playbook**: `molecule/default/converge-bind.yml` — the
-  same role with `jellyfin_bind_addresses: ['127.0.0.1']`; asserts the rendered
-  `network.xml` and its ownership, that Jellyfin serves on the loopback listener,
-  and that the container's routable address no longer accepts connections on
-  8096 (the localhost-bind posture from inside the box). Selected through
-  `MOLECULE_PLAYBOOK` as well.
 - Requires Docker running locally. The devcontainer includes docker-in-docker.
+- Fedora 45+ targets ship Python 3.15, which ansible-core 2.21 cannot run modules on (only 2.22+ supports it, and 2.22 drops Python 3.12). `molecule/default/prepare.yml` bootstraps `python3.14` on those targets and `make test/fedora-45` sets `MOLECULE_PYTHON_INTERPRETER=/usr/bin/python3.14` (consumed by `molecule.yml`).
 
 ## CI workflow (`.github/workflows/ci.yml`)
 
@@ -73,7 +51,7 @@ regressions. Run it locally with `make test/bind`.
 
 ## Dependencies
 
-Pinned in `pyproject.toml` / `uv.lock`. Install with `uv sync` (`make setup`; the devcontainer does this automatically on create).
+Managed by [uv](https://docs.astral.sh/uv/): declared in `pyproject.toml`, pinned in `uv.lock`, installed into `.venv` by `make setup` (devcontainer does this automatically on create). Run everything through `uv run <tool>` or a `make` target. Never hand-edit `uv.lock` — change `pyproject.toml` (or run `uv add`/`uv lock`) and commit both files together; the lock also embeds the project name, so renaming the project requires a `uv lock` regeneration. Key versions: ansible-core 2.21, molecule 26.10, ansible-lint 26.11, yamllint 1.38. Python is pinned to 3.12 (`.python-version`); ansible-core is capped at `<2.22` because 2.22 drops Python 3.12 support.
 
 ## YAML linting
 
@@ -90,6 +68,51 @@ Config in `.yamllint`: extends default, line-length max 120 (warning level). Ign
 - `templates/encoding.xml.j2` renders only the encoding elements the role owns and `vars/main.yml` mirrors them in `jellyfin_encoding_managed_elements`; `tasks/main.yml` compares that list with the file on disk instead of trusting the template diff, because Jellyfin re-saves the complete option document a few seconds after it starts. Keep the two in sync (the hardware scenario asserts the values, so drift between them fails the test)
 - `handlers/main.yml` holds `Restart Jellyfin`, notified by the encoding template: GPU-related package and configuration changes only reach a running Jellyfin after a restart
 - `molecule/default/converge.yml` includes a pre-task for updating apt cache on Debian and post-tasks verifying the `jellyfin` binary and service state
+- **No invisible knobs**: every variable the role reads must appear in `defaults/main.yml`. Tunables get a working default; genuinely required variables get an empty placeholder (e.g. `plex_version: ""`) whose comment names the accepted values, and `tasks/main.yml` validates them with an `ansible.builtin.assert` so an unset or invalid value fails fast with an actionable message. `vars/main.yml` is only for internal constants the operator must never override
+- `tasks/main.yml` is the orchestrator. Include `setup-{{ ansible_facts.os_family }}.yml` only when there is genuinely OS-specific work; otherwise include the role's shared task file directly
+- Placeholder setup files: `tasks/setup-Debian.yml` and `tasks/setup-RedHat.yml` — delete both if the role needs no OS-specific setup (test-only dependencies then belong in the molecule converge pre-task)
+- **Keep the role in scope**: do not install generic tools it only depends on (e.g. `unzip`, `curl`, `gnupg`). Assert each is present and fail with an actionable message; install it in the molecule converge pre-task for tests (see [Out-of-scope dependencies](#out-of-scope-dependencies))
+- `molecule/default/converge.yml` includes a pre-task for updating apt cache on Debian and a post-task placeholder for verification
+
+## Out-of-scope dependencies
+
+A role installs and manages only its own target software. It must not pull in generic tools
+it merely depends on to do its job — for example `unzip`, `curl`, or `gnupg`. Silently
+installing such packages changes the host beyond the role's remit and can clash with choices
+the operator has already made. Follow three rules instead:
+
+- **The role checks, never installs.** Before using a dependency, assert it is available and
+  fail with an actionable message that names the package to install.
+- **Molecule provides it.** Install the tool in the converge pre-task
+  (`molecule/default/converge.yml`), where test-only requirements already live.
+- **README documents it.** List the requirement under *Requirements* so operators provision
+  it themselves.
+
+Example — a role that unpacks a `.zip` archive needs `unzip` (prefix the registered variable
+with the role's `<role_name>_`):
+
+```yaml
+- name: Assert unzip is available on the target
+  ansible.builtin.command: which unzip
+  changed_when: false
+  failed_when: false
+  register: role_unzip_check
+
+- name: Fail when unzip is missing
+  ansible.builtin.fail:
+    msg: >-
+      This role requires the 'unzip' command on the managed host but it was not found in
+      PATH. Install it first (Debian/Ubuntu: apt install unzip; RedHat: dnf install unzip).
+  when: role_unzip_check.rc | default(2) != 0
+```
+
+```yaml
+# molecule/default/converge.yml -> pre_tasks
+- name: Install unzip for tests
+  ansible.builtin.package:
+    name: unzip
+    state: present
+```
 
 ## License
 
