@@ -28,6 +28,7 @@
   roles:
     - role: carlosroman.jellyfin
       vars:
+        jellyfin_version: present
         jellyfin_bind_addresses:
           - 127.0.0.1
 

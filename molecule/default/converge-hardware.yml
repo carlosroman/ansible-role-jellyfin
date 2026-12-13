@@ -24,6 +24,11 @@
   roles:
     - role: carlosroman.jellyfin
       vars:
+        # This scenario carries the 'latest' policy so the upgrade path
+        # (state=latest plus a metadata refresh) is covered by CI: the pin is
+        # exercised by converge-pinned.yml and 'present' by converge.yml, so
+        # between them all three policies run on every push.
+        jellyfin_version: latest
         jellyfin_hardware_acceleration: vaapi
         jellyfin_allow_hevc_encoding: true
         jellyfin_tonemapping: opencl

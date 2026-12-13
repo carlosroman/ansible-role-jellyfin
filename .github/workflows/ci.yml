@@ -97,3 +97,27 @@ jobs:
         env:
           PY_COLORS: '1'
           ANSIBLE_FORCE_COLOR: '1'
+
+  # The pinned release is a separate playbook (converge-pinned.yml) and it runs
+  # on Ubuntu: the Jellyfin APT repository keeps every release it has
+  # published, so a pin there stays resolvable, while RPM Fusion carries no 12.x
+  # build and retires the builds it does have. One distro catches a pin that
+  # resolves to the wrong build, that drifts to the newest release, or that
+  # stops converging idempotently.
+  test-pinned:
+    name: Test (pinned release)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: make setup
+      - name: Run pinned release tests
+        run: make test/pinned/ubuntu-2604
+        env:
+          PY_COLORS: '1'
+          ANSIBLE_FORCE_COLOR: '1'

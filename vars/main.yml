@@ -16,6 +16,21 @@ jellyfin_supported_rpm_distributions:
 # Minimum Enterprise Linux major version with RPM Fusion builds of Jellyfin.
 jellyfin_min_el_version: "10"
 
+# The two non-numeric policies of jellyfin_version; anything else is a release
+# to pin (the assert in tasks/main.yml is what rejects the rest).
+jellyfin_version_policies:
+  - present
+  - latest
+
+# How a version is attached to a package name: apt spells 'name=version', dnf
+# spells 'name-version'. Neither module accepts a 'version' parameter in
+# ansible-core 2.21 (apt.py builds its spec from the name alone; dnf and dnf5
+# share module_utils/yumdnf.py, which has no such option), so putting the
+# version in the spec is the only way to say it.
+jellyfin_package_spec_separator:
+  Debian: "="
+  RedHat: "-"
+
 # Values Jellyfin's HardwareAccelerationType enum accepts (lowercase: the
 # serialiser writes the enum member names it declares).
 jellyfin_hardware_acceleration_types:

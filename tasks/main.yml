@@ -1,13 +1,91 @@
 #SPDX-License-Identifier: MIT-0
 ---
+# --- Release policy -----------------------------------------------------------
+# jellyfin_version is the only say the role has in which Jellyfin ends up on the
+# host, and it is required. An unset value is a question the role cannot answer
+# on the operator's behalf - take upgrades forever, freeze at whatever the
+# repository holds today, or stay on the release the data directory was created
+# by - so the play stops here with the accepted values instead of picking one.
+# It runs before the repository is added: a missing decision should not leave a
+# new APT or DNF source behind.
+
+- name: Validate jellyfin_version
+  ansible.builtin.assert:
+    that:
+      - jellyfin_version is defined
+      - jellyfin_version is string
+      - jellyfin_version is match('^(present|latest|\d+\.\d+(\.\d+)*)$')
+    fail_msg: >-
+      jellyfin_version is required. Set it to 'present' (install the newest
+      release once and never upgrade it), 'latest' (upgrade whenever the
+      repository publishes one), or the release to pin: '12.2' for the 11.x and
+      12.x numbering, '10.11.8' for the three-part 10.x releases. Quote the
+      value - YAML reads an unquoted 10.10 as the number 10.1, and a
+      whole release is what the pin needs, not '10'.
+      Got: '{{ jellyfin_version | default('<unset>', true) }}'
+    quiet: true
+
 - name: Run setup tasks
   ansible.builtin.include_tasks: setup-{{ ansible_facts.os_family }}.yml
 
+# A pin names a release; the build that carries it belongs to the host's
+# repository (12.2+ubu2604 on Ubuntu 26.04, 12.2+deb13 on Debian 13,
+# 10.11.8-1.fc44 from RPM Fusion). Resolving it up front is what lets the
+# install task ask for one exact version - the version the operator can then see
+# converge - and lets a release nobody publishes fail here, naming the releases
+# that do exist, rather than inside the package manager.
+- name: Resolve the pinned release against this host's repository
+  ansible.builtin.include_tasks: releases-{{ ansible_facts.os_family }}.yml
+  when: jellyfin_version not in jellyfin_version_policies
+
+- name: Fail when jellyfin_version names a release the repository does not publish
+  ansible.builtin.assert:
+    that:
+      - jellyfin_resolved_version | default('', true) | length > 0
+    fail_msg: >-
+      jellyfin_version '{{ jellyfin_version }}' matches no Jellyfin build in this
+      host's repository. A pin names a whole release ('12.2', not '12';
+      '10.11.8', not '10.11'), and not every repository carries every upstream
+      release - RPM Fusion has no Jellyfin 12.x build. This repository offers:
+      {{ jellyfin_available_versions | default([], true) | join(', ') }}.
+    quiet: true
+  when: jellyfin_version not in jellyfin_version_policies
+
+# Three facts about the packaging drive this task, all taken from the
+# repositories and the modules themselves:
+#
+# - Neither the apt module nor dnf/dnf5 accepts a 'version' parameter in
+#   ansible-core 2.21, so the version travels inside the package spec
+#   ('jellyfin=12.2+ubu2604', 'jellyfin-server-10.11.8-1.fc44'), with the
+#   separator the family uses.
+# - The 'jellyfin' deb is a metapackage whose Depends carry no versions
+#   (jellyfin-server, jellyfin-web, jellyfin-ffmpeg8), so pinning the
+#   metapackage alone lets apt resolve the components to their newest
+#   candidates: a 12.2 metapackage over a 12.4 server. A pin therefore names
+#   every package carrying the release (jellyfin_release_packages).
+# - 'latest' has to refresh the metadata: with state=latest and a cache the
+#   distro last updated days ago, a release published yesterday simply is not
+#   visible, and the host quietly stays behind.
+#
+# allow_downgrade applies to the pinned case and is load-bearing there: moving a
+# pin backwards is a downgrade, apt refuses one without the flag, and dnf5 skips
+# the transaction outright (its is_newer_version_installed branch), which would
+# report success with the newer release still installed. Rolling a Jellyfin
+# database back is not something to do quietly - see the README.
 - name: Install Jellyfin
   ansible.builtin.package:
-    name: "{{ jellyfin_package }}"
-    state: "{{ jellyfin_package_state }}"
-    version: "{{ jellyfin_package_version if jellyfin_package_version | length > 0 else omit }}"
+    name: "{{ jellyfin_install_specs }}"
+    state: "{{ 'latest' if jellyfin_version == 'latest' else 'present' }}"
+    update_cache: "{{ jellyfin_version == 'latest' }}"
+    allow_downgrade: "{{ jellyfin_resolved_version | default('', true) | length > 0 }}"
+  vars:
+    jellyfin_install_specs: >-
+      {{ [jellyfin_package]
+      if jellyfin_resolved_version | default('', true) | length == 0
+      else jellyfin_release_packages
+      | product([jellyfin_resolved_version])
+      | map('join', jellyfin_package_spec_separator[ansible_facts.os_family])
+      | list }}
 
 # --- Hardware acceleration (opt-in) -----------------------------------------
 # While jellyfin_hardware_acceleration is empty none of the tasks below do

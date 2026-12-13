@@ -11,6 +11,10 @@
 
   roles:
     - role: carlosroman.jellyfin
+      vars:
+        # jellyfin_version is required. 'present' is the posture this scenario
+        # has always run under: install the newest release and leave it alone.
+        jellyfin_version: present
 
   post_tasks:
     - name: Verify Jellyfin binary is available

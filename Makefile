@@ -56,6 +56,16 @@ test/bind :
 test/bind/ubuntu-2604 :
 	@(MOLECULE_DISTRO=ubuntu2604 MOLECULE_PLAYBOOK=converge-bind.yml ${MOLECULE_TEST})
 
+# Pinned release variant (molecule/default/converge-pinned.yml). Override the
+# pinned release with JELLYFIN_PIN_TEST_VERSION=<release>.
+.PHONY : test/pinned
+test/pinned :
+	@(MOLECULE_PLAYBOOK=converge-pinned.yml ${MOLECULE_TEST})
+
+.PHONY : test/pinned/ubuntu-2604
+test/pinned/ubuntu-2604 :
+	@(MOLECULE_DISTRO=ubuntu2604 MOLECULE_PLAYBOOK=converge-pinned.yml ${MOLECULE_TEST})
+
 .PHONY : test/all
 test/all : test/ubuntu-2604
 test/all : test/ubuntu-2404

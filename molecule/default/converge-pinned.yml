@@ -1,0 +1,107 @@
+#SPDX-License-Identifier: MIT-0
+---
+# Converge playbook variant that pins an explicit Jellyfin release.
+# Run with: make test/pinned
+#
+# What this has to prove: every package carrying the release lands on the
+# release that was asked for, the server binary agrees, and the second converge
+# molecule runs for the idempotence check changes nothing - which is what shows
+# the host stays on the pin instead of drifting to the newest release the
+# repository offers.
+#
+# The default pin differs per packaging family because the repositories differ:
+# the Jellyfin APT repository carries 12.x, while RPM Fusion has no Jellyfin
+# 12.x build at all and keeps only its current build of the 10.x line. CI runs
+# this scenario on Ubuntu, where the pin is stable; on another platform, name a
+# release that repository has (RPM Fusion retires builds, so bump the value when
+# the pin disappears):
+#
+#   JELLYFIN_PIN_TEST_VERSION=10.11.11 MOLECULE_DISTRO=rockylinux10 make test/pinned
+#
+# Rolling a pin backwards is the one behaviour no single converge can assert,
+# because the pin has to change between two runs. Two converges on one instance
+# do it, and the second install task is the downgrade:
+#
+#   MOLECULE_DISTRO=ubuntu2404 JELLYFIN_PIN_TEST_VERSION=12.4 uv run molecule converge
+#   MOLECULE_DISTRO=ubuntu2404 JELLYFIN_PIN_TEST_VERSION=12.2 uv run molecule converge
+- name: Converge (pinned release)
+  hosts: all
+
+  pre_tasks:
+    - name: Update apt cache.
+      apt: update_cache=true cache_valid_time=600
+      changed_when: false
+      when: ansible_facts.os_family == 'Debian'
+
+  vars:
+    jellyfin_pin_test_version: >-
+      {{ lookup('env', 'JELLYFIN_PIN_TEST_VERSION')
+      | default('12.2' if ansible_facts.os_family == 'Debian' else '10.11.8', true) }}
+    # The release-carrying packages, copied from the role's default because a
+    # role's defaults exist only while its own tasks run: post_tasks cannot read
+    # jellyfin_release_packages. Keeping the copy here means the scenario checks
+    # the set it names rather than whatever the role happened to install.
+    jellyfin_pin_release_packages:
+      - jellyfin
+      - jellyfin-server
+      - jellyfin-web
+
+  roles:
+    - role: carlosroman.jellyfin
+      vars:
+        jellyfin_version: "{{ jellyfin_pin_test_version }}"
+
+  post_tasks:
+    # The role owns the release set, so every member of it is checked: a pin
+    # that lands on the metapackage alone would still leave jellyfin-server on
+    # the newest release (its deb declares its Depends without versions).
+    - name: Verify the pinned release is installed (dpkg)
+      ansible.builtin.command:
+        argv:
+          - dpkg-query
+          - -W
+          - -f=${Version}
+          - "{{ item }}"
+      loop: "{{ jellyfin_pin_release_packages }}"
+      register: jellyfin_pinned_dpkg
+      changed_when: false
+      # The deb version is '<release>+<distribution>', e.g. 12.2+ubu2604.
+      failed_when: >-
+        jellyfin_pinned_dpkg.stdout | trim | regex_replace('\+.*$', '')
+        != jellyfin_pin_test_version
+      when: ansible_facts.os_family == 'Debian'
+
+    - name: Verify the pinned release is installed (rpm)
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - --qf=%{VERSION}
+          - "{{ item }}"
+      loop: "{{ jellyfin_pin_release_packages }}"
+      register: jellyfin_pinned_rpm
+      changed_when: false
+      when: ansible_facts.os_family == 'RedHat'
+      failed_when: jellyfin_pinned_rpm.stdout | trim != jellyfin_pin_test_version
+
+    # The value the role resolved from the repository is the value it installed,
+    # and it is a build of the pinned release rather than a longer number that
+    # merely starts with it (the boundary character is the proof).
+    - name: Verify the role resolved a build of the pinned release
+      ansible.builtin.assert:
+        that:
+          - jellyfin_resolved_version | default('', true) | length > 0
+          - jellyfin_resolved_version is match('^' ~ jellyfin_pin_test_version ~ '[-+~]')
+        fail_msg: >-
+          Expected a build of {{ jellyfin_pin_test_version }}, the role resolved
+          '{{ jellyfin_resolved_version | default('<unset>', true) }}' from
+          {{ jellyfin_available_versions | default([], true) | join(', ') }}
+
+    - name: Verify the Jellyfin binary reports the pinned release
+      ansible.builtin.command: jellyfin --version
+      register: jellyfin_pinned_server_version
+      changed_when: false
+      # jellyfin --version prints to stderr and exits non-zero (see converge.yml).
+      failed_when: >-
+        jellyfin_pin_test_version not in
+        jellyfin_pinned_server_version.stdout + jellyfin_pinned_server_version.stderr

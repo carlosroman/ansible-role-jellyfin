@@ -1,10 +1,40 @@
 #SPDX-License-Identifier: MIT-0
 ---
-# Package
+# Release policy (required).
+# The empty default makes the role fail until you choose one:
+#   present  -> install the newest release once, then never upgrade
+#   latest   -> upgrade whenever the Jellyfin repository publishes a new release
+#   12.2     -> pin an explicit release. Quote it: YAML reads an unquoted 10.10
+#               as the number 10.1. 11.x and 12.x releases are two-part (12.2),
+#               10.x releases are three-part (10.11.8). The role resolves the
+#               build that carries the release on each host (12.2+ubu2604 on
+#               Ubuntu 26.04, 12.2+deb13 on Debian 13, 10.11.8-1.fc44 from RPM
+#               Fusion) and installs exactly that, so one value is enough for a
+#               mixed inventory. A pin the repository does not publish fails
+#               with the list of releases it does have; note that RPM Fusion
+#               carries no Jellyfin 12.x build.
+#
+# There is deliberately no value that removes Jellyfin: uninstalling is a
+# decision for a playbook of its own, not for a typo in a version string.
+jellyfin_version: ""
+
+# Package to install.
 jellyfin_package: jellyfin
-jellyfin_package_state: present
-# Pin a specific package version (leave empty for the latest available).
-jellyfin_package_version: ""
+
+# The packages that carry the Jellyfin release, installed at the pinned build.
+# The 'jellyfin' package is only a metapackage: its deb declares
+# 'Depends: jellyfin-server, jellyfin-web, jellyfin-ffmpeg8' with no versions,
+# so pinning the metapackage alone lets apt resolve the components to their
+# newest candidates - a 12.2 metapackage on top of a 12.4 server. The names are
+# the same on both packaging families (RPM Fusion's metapackage pins its
+# components itself, but naming them keeps the two families converging the same
+# set). jellyfin-ffmpeg* is excluded on purpose: it versions independently of
+# the server (jellyfin-ffmpeg6/7/8 on the deb, a plain 'ffmpeg >= 7.1' in the
+# RPM), so it has no build that matches a Jellyfin release.
+jellyfin_release_packages:
+  - "{{ jellyfin_package }}"
+  - jellyfin-server
+  - jellyfin-web
 
 # Service
 jellyfin_service_name: jellyfin

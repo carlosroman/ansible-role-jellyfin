@@ -21,15 +21,16 @@ Requirements
 
 - ansible-core >= 2.15 (for `ansible.builtin.deb822_repository`)
 - Target reachable via SSH with privilege escalation
+- An explicit `jellyfin_version` policy (see [Release policy](#release-policy))
 
 Role Variables
 --------------
 
 | Variable | Default | Description |
 |---|---|---|
+| `jellyfin_version` | **required** | Release policy: `present`, `latest`, or a release to pin such as `12.2` |
 | `jellyfin_package` | `jellyfin` | Package name to install |
-| `jellyfin_package_state` | `present` | Package state (`present`, `latest`, ...) |
-| `jellyfin_package_version` | `""` | Pin an exact package version (empty = latest) |
+| `jellyfin_release_packages` | `jellyfin_package`, `jellyfin-server`, `jellyfin-web` | Packages carrying the release; a pin applies to all of them |
 | `jellyfin_service_name` | `jellyfin` | Service name |
 | `jellyfin_service_state` | `started` | Desired service state |
 | `jellyfin_service_enabled` | `true` | Enable service at boot |
@@ -49,6 +50,60 @@ Role Variables
 | `jellyfin_tonemapping` | `""` | HDR tone mapping: `""` (off), `opencl`, or `vpp` |
 | `jellyfin_install_gpu_packages` | `true` | Install the Debian-family GPU runtime packages along with the opt-in |
 | `jellyfin_gpu_packages_debian` | derived | Those packages (`intel-media-va-driver-non-free`, `vainfo`, plus `intel-opencl-icd` for OpenCL tone mapping) |
+
+Release policy
+--------------
+
+`jellyfin_version` is required and sets the upgrade policy:
+
+| Value | Behaviour |
+|---|---|
+| `present` | Install the newest release once; the role never upgrades. |
+| `latest` | Upgrade whenever the repository publishes a newer release. The package metadata is refreshed on every run, so a release published yesterday is visible today. |
+| `12.2` | Pin an explicit release. 11.x and 12.x releases are two-part (`12.2`), the 10.x line is three-part (`10.11.8`). Quote the value: YAML reads an unquoted `10.10` as the number `10.1`. |
+
+A pin names the **release**; the role resolves the **build** that carries it on
+each host and installs exactly that — `12.2+ubu2604` on Ubuntu 26.04,
+`12.2+deb13` on Debian 13, `10.11.8-1.fc44` from RPM Fusion. One inventory value
+therefore means the same release on every platform, and a release nobody
+publishes stops the play instead of failing inside the package manager:
+
+```
+jellyfin_version '12.3' matches no Jellyfin build in this host's repository. A
+pin names a whole release ('12.2', not '12'; '10.11.8', not '10.11'), and not
+every repository carries every upstream release - RPM Fusion has no Jellyfin
+12.x build. This repository offers: 12.4+ubu2404, 12.2+ubu2404, 12.1+ubu2404,
+12.0+ubu2404, 10.11.11+ubu2404, 10.11.10+ubu2404, 10.11.9+ubu2404, ...
+```
+
+Things worth knowing before you choose a value:
+
+- **A pin covers every package that carries the release, not just the one you
+  named.** `jellyfin` is a metapackage, and its deb declares
+  `Depends: jellyfin-server, jellyfin-web, jellyfin-ffmpeg8` with no versions, so
+  pinning the metapackage alone leaves apt free to resolve the components to
+  their newest candidates: a 12.2 metapackage running on a 12.4 server. The role
+  pins the whole set in `jellyfin_release_packages`. ffmpeg is deliberately not
+  in it, because it versions independently of the server
+  (`jellyfin-ffmpeg6/7/8` on the deb, a plain `ffmpeg >= 7.1` in the RPM): there
+  is no ffmpeg build carrying a Jellyfin release number.
+- **`latest` is only as current as the repository, and the two repositories are
+  not at the same place.** The official Jellyfin APT repository is on 12.x; RPM
+  Fusion has no 12.x build at all, so on Fedora and EL `latest` is the newest
+  build RPM Fusion has packaged (the 10.11.x line today) and pinning `12.2`
+  fails there, listing what it does have. Track the packaging difference, not
+  the upstream announcement, when you standardise a fleet across families.
+- **Moving a pin forward upgrades in place; moving it back is a downgrade, and
+  Jellyfin's database migration only goes one way.** The role passes the
+  downgrade flag so a rolled-back pin converges rather than being quietly
+  refused — dnf5 in particular resolves the transaction, decides the installed
+  release is newer, and reports success with nothing done. But a data directory
+  written by a newer release will not open under an older one, so a real
+  rollback means restoring the data directory alongside the package. Pin before
+  the release you would not want to arrive, and take the upgrade deliberately.
+- **The role never removes Jellyfin.** There is no value of `jellyfin_version`
+  that uninstalls, so a typo in a version string cannot take a media server down;
+  removal is a playbook you write on purpose.
 
 Hardware acceleration
 ---------------------
@@ -72,6 +127,7 @@ so the role ships the mechanism and your inventory ships the policy.
   hosts: media_servers
   become: true
   vars:
+    jellyfin_version: present
     jellyfin_hardware_acceleration: vaapi
     jellyfin_vaapi_device: /dev/dri/renderD128
     jellyfin_allow_hevc_encoding: true
@@ -152,6 +208,7 @@ process.
   hosts: media_servers
   become: true
   vars:
+    jellyfin_version: present
     jellyfin_bind_addresses:
       - 127.0.0.1
   roles:
@@ -212,6 +269,22 @@ Example Playbook
 - name: Install Jellyfin media server
   hosts: media_servers
   become: true
+  vars:
+    jellyfin_version: present
+  roles:
+    - role: carlosroman.jellyfin
+```
+
+Held at a release you have decided is good, which is the value of the pin being
+resolved per host: the same play installs `12.2+ubu2604` on Ubuntu and
+`12.2+deb13` on Debian.
+
+```yaml
+- name: Install Jellyfin media server at a pinned release
+  hosts: media_servers
+  become: true
+  vars:
+    jellyfin_version: "12.2"
   roles:
     - role: carlosroman.jellyfin
 ```

@@ -1,0 +1,62 @@
+#SPDX-License-Identifier: MIT-0
+---
+# Resolves a pinned jellyfin_version to the exact build to install, on the RPM
+# family (RPM Fusion). Included by tasks/main.yml only when a release is pinned.
+
+- name: Refresh the DNF metadata before resolving the pin
+  ansible.builtin.dnf:
+    update_cache: true
+  changed_when: false
+
+# Comparing RPMs is dnf's job rather than the role's, so dnf is asked for the
+# newest build of the release: --latest-limit answers with a single
+# version-release, and %{version}-%{release} is what the install spec needs
+# ('jellyfin-server-10.11.8-1.fc44'). The glob is a discovery shortcut only -
+# the answer is boundary-checked below, so a '12.2' pin cannot pick up 12.20.
+- name: Find the newest build of the pinned Jellyfin release
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - repoquery
+      - --quiet
+      - --available
+      - --latest-limit=1
+      - --queryformat=%{version}-%{release}\n
+      - "{{ jellyfin_package }}-{{ jellyfin_version }}*"
+  register: jellyfin_release_build
+  changed_when: false
+  # A release the repository does not carry is an operator error with a better
+  # explanation one task away; a repository that is genuinely broken reports
+  # itself from the listing below or from the install task.
+  failed_when: false
+
+- name: List the Jellyfin versions the repository offers
+  ansible.builtin.command:
+    argv:
+      - dnf
+      - repoquery
+      - --quiet
+      - --available
+      - --queryformat=%{version}-%{release}\n
+      - "{{ jellyfin_package }}"
+  register: jellyfin_releases_probe
+  changed_when: false
+
+- name: Collect the Jellyfin versions the repository offers
+  ansible.builtin.set_fact:
+    jellyfin_available_versions: >-
+      {{ jellyfin_releases_probe.stdout_lines
+      | select('match', '^[0-9]')
+      | unique
+      | list }}
+
+# Same boundary as on the Debian family: the '-' of the packaging revision is
+# what proves the answer is a build of the pinned release and not of a longer
+# number that merely starts with it.
+- name: Select the build of the pinned Jellyfin release
+  ansible.builtin.set_fact:
+    jellyfin_resolved_version: >-
+      {{ jellyfin_release_build.stdout_lines
+      | select('match', '^' ~ (jellyfin_version | regex_escape) ~ '[-+~]')
+      | first
+      | default('', true) }}

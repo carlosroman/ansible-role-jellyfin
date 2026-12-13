@@ -1,0 +1,53 @@
+#SPDX-License-Identifier: MIT-0
+---
+# Resolves a pinned jellyfin_version to the exact build to install, on the
+# Debian family. Included by tasks/main.yml only when a release is pinned.
+
+# The pin has to be judged against what the repository publishes now rather
+# than against a week-old cache, or a release the host has not seen yet is
+# reported as one that does not exist. It happens here rather than on the
+# install task because the resolution runs first, and it is not a change: the
+# metadata is not an object this role owns.
+- name: Refresh the APT metadata before resolving the pin
+  ansible.builtin.apt:
+    update_cache: true
+  changed_when: false
+
+# apt-cache madison prints one line per candidate version:
+#
+#   jellyfin | 12.2+ubu2604 | https://repo.jellyfin.org/ubuntu resolute/main amd64 Packages
+#
+# The version carries the distribution suffix, which is precisely why the role
+# resolves it instead of asking the operator for it: the same pin has to work on
+# Ubuntu and on Debian, and no single suffix string does.
+- name: List the Jellyfin versions the APT repository offers
+  ansible.builtin.command:
+    argv:
+      - apt-cache
+      - madison
+      - "{{ jellyfin_package }}"
+  register: jellyfin_releases_probe
+  changed_when: false
+
+- name: Collect the Jellyfin versions the repository offers
+  ansible.builtin.set_fact:
+    jellyfin_available_versions: >-
+      {{ jellyfin_releases_probe.stdout_lines
+      | map('regex_replace', '^\s*\S+\s*\|\s*([^|]+?)\s*\|.*$', '\1')
+      | select('match', '^[0-9]')
+      | unique
+      | list }}
+
+# The character class is the boundary that keeps a '12.2' pin from picking up
+# 12.20: after a whole release comes the packaging suffix ('+', '-', '~'), never
+# another component of the version. A full release pin names one build per
+# suite, so the choice is deterministic; sorting makes it independent of the
+# order apt happens to emit the candidates in.
+- name: Select the build of the pinned Jellyfin release
+  ansible.builtin.set_fact:
+    jellyfin_resolved_version: >-
+      {{ jellyfin_available_versions
+      | select('match', '^' ~ (jellyfin_version | regex_escape) ~ '[-+~]')
+      | sort
+      | last
+      | default('', true) }}
